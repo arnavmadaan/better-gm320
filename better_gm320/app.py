@@ -201,6 +201,16 @@ def main(argv: list[str] | None = None) -> int:
     if device.connected:
         device.apply_profile(engine.profile)
 
+    if "--selftest" in argv:
+        # CI smoke test: every resource loaded and the window built. Exit cleanly.
+        win.show()
+        app.processEvents()
+        if hooks:
+            hooks.stop()
+        lock.unlock()
+        print("selftest ok")
+        return 0
+
     if not (cfg.settings.start_minimized or "--minimized" in argv):
         win.show()
 
