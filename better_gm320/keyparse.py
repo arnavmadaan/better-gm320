@@ -26,6 +26,7 @@ NAMED = {
     "BREAK": 0x13, "APPS": 0x5D, "MENU": 0x5D,
     "VOLUP": 0xAF, "VOLDOWN": 0xAE, "MUTE": 0xAD,
     "MEDIANEXT": 0xB0, "MEDIAPREV": 0xB1, "MEDIASTOP": 0xB2, "MEDIAPLAY": 0xB3,
+    "VOL+": 0xAF, "VOL-": 0xAE, "CTRLBREAK": 0x03, "ESCAPE": 0x1B,
     "BROWSERBACK": 0xA6, "BROWSERFORWARD": 0xA7, "BROWSERREFRESH": 0xA8,
     **{f"NUM{i}": 0x60 + i for i in range(10)},
     **{f"F{i}": 0x6F + i for i in range(1, 25)},
@@ -35,6 +36,10 @@ NAMED = {
 EXTENDED = {0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E,
             0x5B, 0x5C, 0x5D, 0xA3, 0xA5, 0x2C, 0x90,
             0xAD, 0xAE, 0xAF, 0xB0, 0xB1, 0xB2, 0xB3, 0xA6, 0xA7, 0xA8}
+
+# X-Mouse mouse-button tags. A trailing D / U means "down only" / "up only".
+MOUSE_TAGS = {"LMB": "left", "RMB": "right", "MMB": "middle",
+              "MB4": "x1", "XMB1": "x1", "MB5": "x2", "XMB2": "x2"}
 
 _TOKEN = re.compile(r"\{([^{}]+)\}|(.)", re.S)
 
@@ -85,6 +90,14 @@ def parse(s: str) -> list[Step]:
             if n in NAMED:
                 tap(NAMED[n])
                 continue
+            base, suffix = (n[:-1], n[-1]) if n[-1:] in "DU" and n[:-1] in MOUSE_TAGS else (n, "")
+            if base in MOUSE_TAGS:
+                btn = MOUSE_TAGS[base]
+                if suffix != "U":
+                    steps.append(("mdown", btn))
+                if suffix != "D":
+                    steps.append(("mup", btn))
+                continue
             if len(n) == 1:  # {A}
                 ch = n.lower()
             else:
@@ -115,10 +128,10 @@ def split_hold(steps: list[Step]) -> tuple[list[Step], list[Step]]:
     Returns (down_steps, up_steps). Key-ups are moved to the release phase in
     reverse order, so {CTRL}c held gives Ctrl+C held.
     """
-    down = [s for s in steps if s[0] in ("down", "char", "wait")]
+    down = [s for s in steps if s[0] in ("down", "char", "wait", "mdown")]
     held = [s[1] for s in steps if s[0] == "down"]
     seen: set[int] = set()
-    up: list[Step] = []
+    up: list[Step] = [("mup", s[1]) for s in reversed(steps) if s[0] == "mdown"]
     for vk in reversed(held):
         if vk not in seen:
             seen.add(vk)

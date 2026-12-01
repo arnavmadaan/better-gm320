@@ -267,6 +267,10 @@ class Engine:
                 self.out.key_up(val)
             elif kind == "char":
                 self.out.char(val)
+            elif kind == "mdown":
+                self.out.mouse_down(val)
+            elif kind == "mup":
+                self.out.mouse_up(val)
             elif kind == "wait":
                 time.sleep(val / 1000)
 

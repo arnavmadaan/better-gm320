@@ -1,137 +1,127 @@
-"""Import profiles from X-Mouse Button Control (XMBCSettings.xml).
+"""Import profiles from X-Mouse Button Control (XMBCSettings.xml, v2.x).
 
-X-Mouse's XML layout has changed across versions, so this reader is
-deliberately tolerant: it looks for elements that describe an application
-(process / window caption) and, inside them, per-layer button settings.
+Layout of the file (2.20):
+    <root>
+      <Default ...>                    default profile
+        <Left action=".." keys=".." keyaction=".." .../>   layer 1
+        <Layer1> <Left .../> ... </Layer1>                 layer 2 (Layer2 = layer 3, ...)
+      </Default>
+      <Applications>
+        <Application Name="game.exe" Description=".." Enabled="true" ScrollLines="3" InvertScrolling="false">
+          <Left .../>          layer 1
+          <Left_Layer1 .../>   layer 2 (_Layer2 = layer 3, ...)
+
+Button elements: Left, Right, Middle, XLeft (mouse button 4 / Back),
+XRight (mouse button 5 / Forward), WheelUp, WheelDown, TiltLeft, TiltRight.
 """
 from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
 
 from .model import Action, Layer, Profile
 
-# X-Mouse button names -> our button ids. "Mouse button 4" (XButton1, Back)
-# arrives from our side button 8 and "Mouse button 5" (Forward) from 7.
-BUTTON_TAGS = {
-    "leftbutton": "1", "left": "1", "lbutton": "1",
-    "rightbutton": "2", "right": "2", "rbutton": "2",
-    "middlebutton": "3", "middle": "3", "mbutton": "3",
-    "mousebutton4": "8", "xbutton1": "8", "button4": "8", "mb4": "8",
-    "mousebutton5": "7", "xbutton2": "7", "button5": "7", "mb5": "7",
-    "wheelup": "wheel_up", "wheeldown": "wheel_down",
-}
-PROCESS_TAGS = {"process", "processname", "exe", "application"}
-CAPTION_TAGS = {"windowcaption", "caption", "windowtitle", "title"}
-NAME_TAGS = {"description", "name", "profilename"}
-NO_CHANGE = re.compile(r"no\s*change|don'?t\s*intercept|^\s*$|^0$", re.I)
-KEYS_IN_BRACKETS = re.compile(r"\[(.*)\]\s*$", re.S)
+# X-Mouse element -> our button id. Back (XButton1) comes from side button 8,
+# Forward (XButton2) from side button 7, given the default trigger setup.
+BUTTONS = {"Left": "1", "Right": "2", "Middle": "3", "XLeft": "8", "XRight": "7",
+           "WheelUp": "wheel_up", "WheelDown": "wheel_down"}
+NO_CHANGE = "40"
+SIMULATED_KEYS = "28"
+# keyaction index -> our key mode (X-Mouse's "How to send the simulated keys" list)
+KEY_MODES = {"0": "press", "1": "release", "2": "during", "3": "repeat", "4": "repeat"}
+LAYER_SUFFIX = re.compile(r"^(\w+?)_Layer(\d+)$")
 
 
-def _norm(tag: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", tag.split("}")[-1].lower())
+@dataclass
+class ImportReport:
+    profiles: list[Profile] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)   # human-readable notes
 
 
-def _text(el: ET.Element, tags: set[str]) -> str:
-    for c in el:
-        if _norm(c.tag) in tags and (c.text or "").strip():
-            return c.text.strip()
-    for k, v in el.attrib.items():
-        if _norm(k) in tags and v.strip():
-            return v.strip()
-    return ""
-
-
-def _all_text(el: ET.Element) -> list[str]:
-    out = [el.text or ""] + list(el.attrib.values())
-    for c in el.iter():
-        if c is not el:
-            out.append(c.text or "")
-            out += list(c.attrib.values())
-    return [t.strip() for t in out if t and t.strip()]
-
-
-def _action_from(el: ET.Element) -> Action | None:
-    texts = _all_text(el)
-    blob = " ".join(texts)
-    if not texts or all(NO_CHANGE.search(t) for t in texts):
+def _action(el: ET.Element) -> Action | None:
+    code = el.get("action", NO_CHANGE)
+    if code == NO_CHANGE:
         return None
-    low = blob.lower()
-    if "disable" in low:
-        return Action(type="disable")
-    mode = "press"
-    if "(during)" in low or "while" in low:
-        mode = "during"
-    elif "release" in low:
-        mode = "release"
-    elif "repeat" in low:
-        mode = "repeat"
-    # Prefer an explicit key-string element / attribute.
-    for c in [el, *el.iter()]:
-        for name, val in [(c.tag, c.text or ""), *c.attrib.items()]:
-            if _norm(name) in {"keys", "simulatedkeys", "keystrokes", "custom", "text"} and val.strip():
-                return Action(type="keys", keys=val.strip(), mode=mode)
-    m = KEYS_IN_BRACKETS.search(blob)
-    if m:
-        return Action(type="keys", keys=m.group(1), mode=mode)
-    if "{" in blob:
-        return Action(type="keys", keys=blob[blob.index("{"):].strip(), mode=mode)
-    for media, words in (("VOLUP", "volume up"), ("VOLDOWN", "volume down"), ("MUTE", "mute"),
-                         ("MEDIAPLAY", "play"), ("MEDIANEXT", "next track"),
-                         ("MEDIAPREV", "previous track")):
-        if words in low:
-            return Action(type="media", media=media)
-    return None
+    if code == SIMULATED_KEYS:
+        keys = el.get("keys", "")
+        if not keys:
+            return None
+        return Action(type="keys", keys=keys, mode=KEY_MODES.get(el.get("keyaction", "0"), "press"),
+                      interval_ms=max(10, int(el.get("keyrepeat", "50") or 50)))
+    return Action(type="unsupported", text=code)
 
 
-def _layer_from(el: ET.Element, name: str) -> Layer:
-    layer = Layer(name=name)
-    for c in el.iter():
-        b = BUTTON_TAGS.get(_norm(c.tag))
-        if b and b not in layer.buttons:
-            a = _action_from(c)
-            if a:
-                layer.buttons[b] = a
-    return layer
+def _collect(owner: str, elements, layers: dict[int, Layer], report: ImportReport) -> None:
+    for el, layer_no in elements:
+        base = el.tag
+        m = LAYER_SUFFIX.match(base)
+        if m:
+            base = m.group(1)
+        button = BUTTONS.get(base)
+        if button is None:
+            if base in ("TiltLeft", "TiltRight") and el.get("action", NO_CHANGE) != NO_CHANGE:
+                report.skipped.append(f"{owner}: {base} (the GM320 has no tilt wheel)")
+            continue
+        a = _action(el)
+        if a is None:
+            continue
+        if a.type == "unsupported":
+            report.skipped.append(f"{owner}: {base} uses an X-Mouse action (#{a.text}) "
+                                  "that has no equivalent yet")
+            continue
+        layers.setdefault(layer_no, Layer(name=f"Layer {layer_no + 1}")).buttons[button] = a
 
 
-def _profile_from(el: ET.Element) -> Profile | None:
-    proc = _text(el, PROCESS_TAGS)
-    cap = _text(el, CAPTION_TAGS)
-    desc = _text(el, NAME_TAGS)
-    is_default = _norm(el.tag).startswith("default") or desc.lower() == "default"
-    if not (proc or cap or is_default):
-        return None
-    layers_el = [c for c in el.iter() if re.fullmatch(r"layer\d+", _norm(c.tag))]
-    if layers_el:
-        layers = [_layer_from(l, f"Layer {i + 1}") for i, l in enumerate(layers_el)]
-        # drop trailing empty layers
-        while len(layers) > 1 and not layers[-1].buttons:
-            layers.pop()
-    else:
-        layers = [_layer_from(el, "Layer 1")]
-    if is_default:
-        return Profile(name="Default", match_type="default", layers=layers)
-    if proc and proc.lower() not in ("all", "*"):
-        return Profile(name=desc or proc.rsplit(".", 1)[0], match_type="process",
-                       match=proc.rsplit("\\", 1)[-1], layers=layers)
-    if cap and cap.lower() not in ("all", "not defined", "*"):
-        return Profile(name=(desc or cap)[:30], match_type="title", match=cap, layers=layers)
-    return None
+def _finish(layers: dict[int, Layer]) -> list[Layer]:
+    if not layers:
+        return [Layer(name="Layer 1")]
+    top = max(layers)
+    return [layers.get(i, Layer(name=f"Layer {i + 1}")) for i in range(top + 1)]
 
 
-def import_file(path: str) -> list[Profile]:
+def _scroll(p: Profile, el: ET.Element) -> None:
+    lines = el.get("ScrollLines", "3")
+    if lines.isdigit() and lines != "3" and el.get("ScrollPages") != "true":
+        p.scroll_lines = int(lines)
+    p.invert_scroll = el.get("InvertScrolling") == "true"
+
+
+def import_file(path: str) -> ImportReport:
     root = ET.parse(path).getroot()
-    profiles: list[Profile] = []
-    seen: set[int] = set()
-    for el in root.iter():
-        if id(el) in seen:
+    report = ImportReport()
+
+    d = root.find("Default")
+    if d is not None:
+        layers: dict[int, Layer] = {}
+        items = [(c, 0) for c in d]
+        for c in d:
+            m = re.fullmatch(r"Layer(\d+)", c.tag)
+            if m:
+                items += [(b, int(m.group(1))) for b in c]
+        _collect("Default", items, layers, report)
+        p = Profile(name="Default", match_type="default", layers=_finish(layers))
+        _scroll(p, d)
+        report.profiles.append(p)
+
+    apps = root.find("Applications")
+    for a in (apps if apps is not None else []):
+        exe = (a.get("Name") or "").strip()
+        if not exe:
             continue
-        p = _profile_from(el)
-        if p is None:
-            continue
-        # skip nested matches inside this profile
-        for d in el.iter():
-            seen.add(id(d))
-        profiles.append(p)
-    return profiles
+        desc = (a.get("Description") or "").strip()
+        name = desc if desc else exe.rsplit(".", 1)[0]
+        if len(name) > 48:
+            name = name[:47].rstrip() + "…"
+        layers = {}
+        items = []
+        for c in a:
+            m = LAYER_SUFFIX.match(c.tag)
+            items.append((c, int(m.group(2)) if m else 0))
+        _collect(name, items, layers, report)
+        match_type = "process" if a.get("MatchType", "1") == "1" or exe.lower().endswith(".exe") else "title"
+        p = Profile(name=name, match_type=match_type, match=exe,
+                    enabled=a.get("Enabled", "true") == "true", layers=_finish(layers))
+        _scroll(p, a)
+        report.profiles.append(p)
+    return report

@@ -5,7 +5,7 @@ import logging
 import sys
 
 from PySide6.QtCore import QLockFile, QObject, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QLabel, QMenu, QMessageBox, QSystemTrayIcon
 
 from . import APP_NAME
@@ -13,7 +13,6 @@ from .device import GM320
 from .engine import Engine, NullOutput
 from .model import config_dir, load_config, save_config
 from .ui import theme
-from .ui.action_dialog import ActionDialog
 from .ui.main_window import MainWindow
 from .win import IS_WINDOWS
 from .xmbc_import import import_file
@@ -23,19 +22,22 @@ RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 
 def make_icon(active: bool = True) -> QIcon:
+    """Hexagon mark (echoes the button badges) with a scroll-wheel slot."""
+    from .ui.mouse_view import hexagon
     pm = QPixmap(64, 64)
     pm.fill(Qt.transparent)
     p = QPainter(pm)
     p.setRenderHint(QPainter.Antialiasing)
-    body = QPainterPath()
-    body.addRoundedRect(QRectF(16, 6, 32, 52), 16, 16)
-    p.setPen(QPen(QColor(theme.ACCENT if active else theme.MUTED), 4))
-    p.setBrush(QColor(theme.BG))
-    p.drawPath(body)
-    p.drawLine(QPointF(32, 8), QPointF(32, 26))
+    col = QColor(theme.ACCENT if active else theme.TEXT_3)
     p.setPen(Qt.NoPen)
-    p.setBrush(QColor(theme.PRESSED if active else theme.MUTED))
-    p.drawRoundedRect(QRectF(29, 14, 6, 10), 3, 3)
+    p.setBrush(QColor(theme.BG))
+    p.drawPolygon(hexagon(QPointF(32, 32), 30))
+    p.setPen(QPen(col, 5))
+    p.setBrush(Qt.NoBrush)
+    p.drawPolygon(hexagon(QPointF(32, 32), 26))
+    p.setPen(Qt.NoPen)
+    p.setBrush(col)
+    p.drawRoundedRect(QRectF(28, 17, 8, 17), 4, 4)
     p.end()
     return QIcon(pm)
 
@@ -50,8 +52,9 @@ class Osd(QLabel):
     def __init__(self):
         super().__init__(None, Qt.ToolTip | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.setStyleSheet(f"background:{theme.PANEL}; color:{theme.TEXT}; border:1px solid "
-                           f"{theme.ACCENT}; border-radius:10px; padding:10px 18px; font-size:11pt;")
+        self.setStyleSheet(f"background:{theme.BG}; color:{theme.TEXT}; border:1px solid "
+                           f"{theme.LINE_STRONG}; border-radius:{theme.RADIUS}px; padding:10px 18px;")
+        self.setFont(theme.font(theme.FONT_DISPLAY, 12, QFont.DemiBold))
         self._t = QTimer(self, singleShot=True, interval=1400, timeout=self.hide)
 
     def show_text(self, text: str) -> None:
@@ -91,17 +94,14 @@ def autostart_set(on: bool) -> None:
                 pass
 
 
-def edit_action(button, action, layer_names, parent):
-    dlg = ActionDialog(button, action, layer_names, parent)
-    return dlg.action if dlg.exec() else None
-
-
 def main(argv: list[str] | None = None) -> int:
     argv = argv if argv is not None else sys.argv
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     app = QApplication(argv)
     app.setApplicationName(APP_NAME)
     app.setQuitOnLastWindowClosed(False)
+    theme.load_fonts()
+    app.setFont(theme.font(theme.FONT_BODY, 10))
     app.setWindowIcon(make_icon())
 
     lock = QLockFile(str(config_dir() / "instance.lock"))
@@ -133,7 +133,7 @@ def main(argv: list[str] | None = None) -> int:
         def running_apps():
             return [("HollowKnight.exe", "Hollow Knight"), ("code.exe", "Visual Studio Code")]
 
-    win = MainWindow(cfg, engine, device, save, running_apps, edit_action, import_file,
+    win = MainWindow(cfg, engine, device, save, running_apps, import_file,
                      autostart_get, autostart_set)
 
     def profile_changed():
@@ -144,7 +144,7 @@ def main(argv: list[str] | None = None) -> int:
         if cfg.settings.show_osd:
             extra = f"  ·  {p.layers[layer].name or f'Layer {layer + 1}'}" if len(p.layers) > 1 else ""
             state = "" if cfg.settings.remap_enabled else "  (paused)"
-            osd.show_text(f"🖱  {p.name}{extra}{state}")
+            osd.show_text(f"{p.name}{extra}{state}")
 
     bridge.button.connect(win.on_physical_button, Qt.QueuedConnection)
     bridge.profile.connect(profile_changed, Qt.QueuedConnection)

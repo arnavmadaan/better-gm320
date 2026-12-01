@@ -20,39 +20,45 @@ def test_color_packets_inverted_nibbles():
 
 
 SAMPLE = """<?xml version="1.0"?>
-<XMBC>
+<root>
+  <Layers Number="2" />
+  <Default ScrollLines="3" InvertScrolling="false">
+    <XLeft action="11" keys="" keyaction="2" />
+    <XRight action="40" keys="{CTRL}" keyaction="2" />
+    <Layer1><XRight action="28" keys="{SPACE}" keyaction="0" /></Layer1>
+  </Default>
   <Applications>
-    <Application>
-      <Description>Default</Description>
-      <Layer1><MouseButton4>No Change (Don't intercept)</MouseButton4></Layer1>
+    <Application Name="matlab.exe" Description="" Enabled="true" MatchType="1" ScrollLines="3">
+      <XLeft action="28" keys="{CTRL}{SHIFT}r" keyaction="2" keyrepeat="0" />
+      <XRight action="28" keys="{CTRL}r" keyaction="2" keyrepeat="0" />
+      <Middle action="40" keys="" keyaction="2" />
+      <XLeft_Layer1 action="40" keys="" />
     </Application>
-    <Application>
-      <Description>matlab.exe</Description>
-      <Process>matlab.exe</Process>
-      <Layer1>
-        <MouseButton4>Simulated Keys: (during)[{CTRL}{SHIFT}r]</MouseButton4>
-        <MouseButton5>Simulated Keys: (during)[{CTRL}r]</MouseButton5>
-        <MiddleButton>No Change (Don't intercept)</MiddleButton>
-      </Layer1>
+    <Application Name="blasphemous.exe" Description="Blasphemous" Enabled="true" MatchType="1">
+      <Left action="28" keys="k" keyaction="0" />
+      <Right action="28" keys="j" keyaction="0" />
+      <TiltLeft action="28" keys="x" keyaction="0" />
     </Application>
-    <Application>
-      <Description>eclipse</Description>
-      <WindowCaption>eclipse-workspace - Java Programs</WindowCaption>
-      <Layer1><MouseButton5><Keys>{F11}</Keys></MouseButton5></Layer1>
+    <Application Name="javaw.exe" Description="Eclipse" Enabled="false" MatchType="1" InvertScrolling="true" ScrollLines="5">
+      <XLeft_Layer1 action="28" keys="{F11}" keyaction="0" />
     </Application>
   </Applications>
-</XMBC>"""
+</root>"""
 
 
 def test_xmbc_import(tmp_path):
     f = tmp_path / "x.xml"
     f.write_text(SAMPLE)
-    ps = import_file(str(f))
-    assert [p.match_type for p in ps] == ["default", "process", "title"]
-    m = ps[1]
-    assert m.match == "matlab.exe"
+    r = import_file(str(f))
+    d, m, b, e = r.profiles
+    assert d.is_default and len(d.layers) == 2 and d.layers[1].buttons["7"].keys == "{SPACE}"
+    assert m.match == "matlab.exe" and m.match_type == "process"
     assert m.layers[0].buttons["8"].keys == "{CTRL}{SHIFT}r"
     assert m.layers[0].buttons["8"].mode == "during"
     assert m.layers[0].buttons["7"].keys == "{CTRL}r"
-    assert "3" not in m.layers[0].buttons
-    assert ps[2].layers[0].buttons["7"].keys == "{F11}"
+    assert "3" not in m.layers[0].buttons and len(m.layers) == 1
+    assert b.name == "Blasphemous" and b.layers[0].buttons["1"].keys == "k"
+    assert b.layers[0].buttons["1"].mode == "press"
+    assert not e.enabled and e.invert_scroll and e.scroll_lines == 5
+    assert e.layers[1].buttons["8"].keys == "{F11}"
+    assert any("#11" in s for s in r.skipped) and any("tilt" in s for s in r.skipped)

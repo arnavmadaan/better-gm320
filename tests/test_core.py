@@ -134,3 +134,9 @@ def test_config_roundtrip(tmp_path):
     back = load_config(f)
     assert back.profiles[1].layers[0].buttons["4"].keys == "{F5}"
     assert back.settings.triggers["7"] == "mouse:x2"
+
+
+def test_xmouse_tags():
+    assert keyparse.parse("{VOL+}{LMB}") == [("down", 0xAF), ("up", 0xAF), ("mdown", "left"), ("mup", "left")]
+    down, up = keyparse.split_hold(keyparse.parse("{RMB}"))
+    assert down == [("mdown", "right")] and up == [("mup", "right")]
