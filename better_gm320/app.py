@@ -96,7 +96,9 @@ def autostart_set(on: bool) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     argv = argv if argv is not None else sys.argv
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+                        handlers=[logging.FileHandler(config_dir() / "log.txt", "w", encoding="utf-8")])
+    log.info("starting %s", " ".join(argv))
     app = QApplication(argv)
     app.setApplicationName(APP_NAME)
     app.setQuitOnLastWindowClosed(False)
@@ -156,11 +158,26 @@ def main(argv: list[str] | None = None) -> int:
     menu.addAction("Open", lambda: (win.showNormal(), win.raise_(), win.activateWindow()))
     pause_act = QAction("Pause remapping", menu, checkable=True)
     pause_act.toggled.connect(lambda on: (setattr(cfg.settings, "remap_enabled", not on),
-                                          save(), win.refresh_status(),
-                                          tray.setIcon(make_icon(not on))))
+                                          win.refresh_status(), tray.setIcon(make_icon(not on))))
     menu.addAction(pause_act)
     menu.addSeparator()
-    menu.addAction("Quit", app.quit)
+    def quit_app():
+        if win.dirty:
+            win.showNormal()
+            win.raise_()
+            box = QMessageBox(win)
+            box.setWindowTitle(APP_NAME)
+            box.setText("You have unsaved changes.")
+            box.setStandardButtons(QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
+            box.setDefaultButton(QMessageBox.Save)
+            choice = box.exec()
+            if choice == QMessageBox.Cancel:
+                return
+            if choice == QMessageBox.Save:
+                save()
+        app.quit()
+
+    menu.addAction("Quit", quit_app)
     tray.setContextMenu(menu)
     tray.activated.connect(lambda r: r == QSystemTrayIcon.Trigger and
                            (win.showNormal(), win.raise_(), win.activateWindow()))
@@ -217,7 +234,6 @@ def main(argv: list[str] | None = None) -> int:
     code = app.exec()
     if hooks:
         hooks.stop()
-    save()
     device.close()
     lock.unlock()
     return code

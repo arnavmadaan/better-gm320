@@ -51,6 +51,9 @@ class Engine:
         self._repeat: dict[str, threading.Event] = {}
         self._mods: set[int] = set()              # physically held modifier groups
         self._swallowed_keys: set[int] = set()
+        self.learn_cb: Callable[[str], None] | None = None   # set while detecting a trigger
+        self._learn_vk: int | None = None
+        self._learn_mouse: str | None = None
         self._sync = synchronous
         self._q: queue.Queue = queue.Queue()
         if not synchronous:
@@ -104,6 +107,16 @@ class Engine:
 
     # ---------- input entry points (called from hook thread; must be fast) ----------
     def handle_mouse(self, name: str, down: bool) -> bool:
+        # Detect mode: capture the next button (left click stays usable for the UI).
+        if self.learn_cb is not None and name != "left":
+            if down:
+                cb, self.learn_cb = self.learn_cb, None
+                self._learn_mouse = name
+                cb(f"mouse:{name}")
+            return True
+        if not down and name == self._learn_mouse:
+            self._learn_mouse = None
+            return True
         button = self._mouse_map.get(name)
         if button is None:
             return False
@@ -114,6 +127,15 @@ class Engine:
         if g is not None:
             (self._mods.add if down else self._mods.discard)(g)
             return False
+        if self.learn_cb is not None and down:
+            cb, self.learn_cb = self.learn_cb, None
+            self._learn_vk = vk
+            cb(keyparse.trigger_spec_for_key(vk, set(self._mods)))
+            return True
+        if vk == self._learn_vk:
+            if not down:
+                self._learn_vk = None
+            return True
         if not down and vk in self._swallowed_keys:
             self._swallowed_keys.discard(vk)
             button = self._key_button(vk, frozenset(self._mods), any_mods=True)

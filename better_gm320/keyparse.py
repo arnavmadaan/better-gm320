@@ -153,7 +153,42 @@ def parse_trigger(spec: str) -> tuple[str, frozenset[int], int | str]:
     mods = frozenset(_mod_group(p) for p in parts[:-1])
     last = parts[-1] if parts else ""
     vk = NAMED.get(last) or (char_vk(last.lower()) if len(last) == 1 else None) or 0
+    if not vk and last.startswith("VK"):
+        try:
+            vk = int(last[2:], 16)
+        except ValueError:
+            vk = 0
     return "key", mods, vk
+
+
+GROUP_NAMES = {0x11: "ctrl", 0x12: "alt", 0x10: "shift", 0x5B: "win"}
+
+
+def trigger_spec_for_key(vk: int, mod_groups) -> str:
+    """Build a trigger spec ("key:ctrl+f9") from a captured key and held modifier groups."""
+    name = describe_vk(vk).lower()
+    order = [g for g in (0x11, 0x12, 0x10, 0x5B) if g in mod_groups]
+    return "key:" + "+".join([GROUP_NAMES[g] for g in order] + [name])
+
+
+SAFE_TRIGGER_KEYS = {0x7C + i for i in range(12)}  # F13-F24: no keyboard has them
+
+
+def trigger_conflict(spec: str) -> str:
+    """Explain why a trigger would clash with normal keyboard/mouse use ('' if it's fine)."""
+    kind, mods, value = parse_trigger(spec)
+    if kind == "mouse":
+        if value in ("left", "right", "middle"):
+            return f"This is a normal {value} click, so it can't be told apart from buttons 1–3."
+        return ""
+    if value in SAFE_TRIGGER_KEYS:
+        return ""
+    if len(mods) >= 3:
+        return ""
+    combo = " + ".join(x.upper() if len(x) <= 3 else x.capitalize()
+                       for x in spec.split(":", 1)[1].split("+"))
+    return (f"Your keyboard can send {combo} too, and would trigger this button's action. "
+            "Set the button to F13–F15 in the official app.")
 
 
 def _mod_group(name: str) -> int:

@@ -15,19 +15,19 @@ import copy
 import json
 from typing import Callable
 
-from PySide6.QtCore import QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
+from PySide6.QtCore import QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QKeySequence, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (QButtonGroup, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
                                QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu,
                                QMessageBox, QPushButton, QScrollArea, QSlider, QStackedWidget,
                                QStyle, QStyledItemDelegate, QVBoxLayout, QWidget)
 
-from .. import APP_NAME, __version__
+from .. import APP_NAME, __version__, keyparse
 from ..device import MODE_LABELS, USES_COLOR
-from ..model import Action, Config, Layer, Profile
+from ..model import Action, Config, Layer, Profile, load_config
 from . import theme as t
-from .action_editor import ActionEditor, humanize, shortcut_to_keys
+from .action_editor import ActionEditor, humanize
 from .mouse_view import MouseView
 from .widgets import Switch, hline
 
@@ -183,7 +183,18 @@ class Swatch(QPushButton):
 
 
 # ================================================================== window
+def describe_trigger(spec: str) -> str:
+    kind, _, value = spec.partition(":")
+    if kind == "mouse":
+        return {"x1": "Back button", "x2": "Forward button", "left": "Left click",
+                "right": "Right click", "middle": "Middle click"}.get(value, value)
+    return " + ".join(part.upper() if len(part) <= 3 else part.capitalize()
+                      for part in value.split("+")) if value else "—"
+
+
 class MainWindow(QMainWindow):
+    learned = Signal(str, str)   # button, trigger spec (emitted from the hook thread)
+
     def __init__(self, cfg: Config, engine, device, save: Callable[[], None],
                  running_apps: Callable[[], list[tuple[str, str]]],
                  import_xmbc: Callable, autostart_get: Callable[[], bool],
@@ -195,6 +206,8 @@ class MainWindow(QMainWindow):
         self.selected_button = ""
         self.identify = False
         self._loading = False
+        self.dirty = False
+        self._detecting = ""
         self.setWindowTitle(APP_NAME)
         self.resize(1440, 860)
         self.setMinimumSize(1200, 700)
@@ -213,7 +226,8 @@ class MainWindow(QMainWindow):
         v.addLayout(h, 1)
         v.addWidget(self._build_status())
 
-        self._save_timer = QTimer(self, singleShot=True, interval=400, timeout=self._save)
+        self.learned.connect(self._learned)
+        QShortcut(QKeySequence.Save, self, activated=self.save)
         self.refresh_profiles()
         self.plist.setCurrentRow(0)
         self.show_tab("buttons")
@@ -358,6 +372,7 @@ class MainWindow(QMainWindow):
         outer.setContentsMargins(0, 0, 0, 0)
         self.stack = QStackedWidget()
         self.stack.setObjectName("inspectorBody")
+        self.stack.setMaximumWidth(334)
         scroll = QScrollArea()
         scroll.viewport().setObjectName("inspectorBody")
         scroll.setWidgetResizable(True)
@@ -496,24 +511,32 @@ class MainWindow(QMainWindow):
         lay.addWidget(label("Settings", "h2"))
         lay.addSpacing(t.SPACE_SM)
         lay.addWidget(label("Button setup", "label"))
-        guide = QLabel("What each extra button sends, as set once in the official app. "
-                       "7 and 8: Forward / Backward. 4–6: unused keys like F13.")
+        guide = QLabel("Click Detect, then press that button on the mouse.")
         guide.setWordWrap(True)
         guide.setObjectName("muted")
         lay.addWidget(guide)
         grid = QGridLayout()
         grid.setHorizontalSpacing(t.SPACE_SM)
-        grid.setVerticalSpacing(t.SPACE_SM)
-        self.trigger_edits: dict[str, QLineEdit] = {}
+        grid.setVerticalSpacing(t.SPACE_XS)
+        self.trigger_vals: dict[str, QLabel] = {}
+        self.trigger_warn: dict[str, QLabel] = {}
+        self.detect_btns: dict[str, QPushButton] = {}
         for i, b in enumerate(("4", "5", "6", "7", "8")):
-            grid.addWidget(label(f"Button {b}"), i, 0)
-            e = QLineEdit()
-            e.setObjectName("keys")
-            e.editingFinished.connect(self._triggers_changed)
-            grid.addWidget(e, i, 1)
-            rec = _TriggerRecorder(e)
-            grid.addWidget(rec, i, 2)
-            self.trigger_edits[b] = e
+            grid.addWidget(label(f"Button {b}"), 2 * i, 0)
+            val = label("", "mono")
+            val.setMinimumWidth(0)
+            val.setWordWrap(True)
+            grid.addWidget(val, 2 * i, 1)
+            btn = QPushButton("Detect")
+            btn.setToolTip(f"Click, then press button {b} on the mouse")
+            btn.clicked.connect(lambda _=False, b=b: self._detect(b))
+            grid.addWidget(btn, 2 * i, 2)
+            warn = label("", "warn")
+            warn.setWordWrap(True)
+            warn.hide()
+            grid.addWidget(warn, 2 * i + 1, 0, 1, 3)
+            self.trigger_vals[b], self.trigger_warn[b], self.detect_btns[b] = val, warn, btn
+        grid.setColumnStretch(1, 1)
         lay.addLayout(grid)
         lay.addSpacing(t.SPACE_MD)
         lay.addWidget(hline())
@@ -559,6 +582,21 @@ class MainWindow(QMainWindow):
         self.remap_sw.toggled.connect(self._remap_toggled)
         lay.addWidget(self.remap_label)
         lay.addWidget(self.remap_sw)
+        lay.addSpacing(t.SPACE_XL)
+        self.unsaved_label = label("Unsaved changes", "warn")
+        self.discard_btn = QPushButton("Discard")
+        self.discard_btn.setObjectName("ghost")
+        self.discard_btn.clicked.connect(self.discard)
+        self.save_btn = QPushButton("Save")
+        self.save_btn.setObjectName("primary")
+        self.save_btn.setToolTip("Save all changes (Ctrl+S)")
+        self.save_btn.setFixedHeight(26)
+        self.save_btn.clicked.connect(self.save)
+        for wdg in (self.unsaved_label, self.discard_btn, self.save_btn):
+            lay.addWidget(wdg)
+        self.unsaved_label.hide()
+        self.discard_btn.hide()
+        self.save_btn.setEnabled(False)
         return w
 
     # ------------------------------------------------------------ state
@@ -576,8 +614,34 @@ class MainWindow(QMainWindow):
         return self.profile.layers[self.layer_index]
 
     def changed(self) -> None:
+        """Apply edits live (so they can be tested) and mark them unsaved."""
         self.engine.reload()
-        self._save_timer.start()
+        self.set_dirty(True)
+
+    def set_dirty(self, dirty: bool) -> None:
+        self.dirty = dirty
+        self.save_btn.setEnabled(dirty)
+        self.discard_btn.setVisible(dirty)
+        self.unsaved_label.setVisible(dirty)
+        self.setWindowTitle(APP_NAME + (" •" if dirty else ""))
+
+    def save(self) -> None:
+        self._save()
+        self.set_dirty(False)
+        self.flash_status("Saved.")
+
+    def discard(self) -> None:
+        fresh = load_config()
+        self.cfg.profiles[:] = fresh.profiles
+        self.cfg.settings = fresh.settings
+        self.engine.reload()
+        self.engine.activate(self.cfg.default_profile)
+        self.refresh_profiles()
+        self.plist.setCurrentRow(0)
+        self._profile_selected(0)
+        self._load_settings()
+        self.set_dirty(False)
+        self.flash_status("Changes discarded.")
 
     # ------------------------------------------------------------ profiles
     def refresh_profiles(self) -> None:
@@ -865,18 +929,42 @@ class MainWindow(QMainWindow):
     def _load_settings(self):
         self._loading = True
         s = self.cfg.settings
-        for b, e in self.trigger_edits.items():
-            e.setText(s.triggers.get(b, ""))
+        for b in self.trigger_vals:
+            self._show_trigger(b)
         self.sw_osd.setChecked(s.show_osd)
         self.sw_min.setChecked(s.start_minimized)
         self.sw_autostart.setChecked(self.autostart_get())
         self._loading = False
 
-    def _triggers_changed(self):
-        for b, e in self.trigger_edits.items():
-            v = e.text().strip().lower()
-            if v.startswith(("mouse:", "key:")):
-                self.cfg.settings.triggers[b] = v
+    def _show_trigger(self, b: str) -> None:
+        spec = self.cfg.settings.triggers.get(b, "")
+        self.trigger_vals[b].setText(describe_trigger(spec))
+        msg = keyparse.trigger_conflict(spec) if spec else ""
+        self.trigger_warn[b].setText(msg)
+        self.trigger_warn[b].setVisible(bool(msg))
+
+    def _detect(self, b: str) -> None:
+        if self._detecting:            # second click cancels
+            self._stop_detect()
+            return
+        self._detecting = b
+        self.detect_btns[b].setText("Cancel")
+        self.trigger_vals[b].setText("Press it now…")
+        self.engine.learn_cb = lambda spec, b=b: self.learned.emit(b, spec)
+        QTimer.singleShot(15000, lambda: self._detecting == b and self._stop_detect())
+
+    def _stop_detect(self) -> None:
+        b, self._detecting = self._detecting, ""
+        self.engine.learn_cb = None
+        if b:
+            self.detect_btns[b].setText("Detect")
+            self._show_trigger(b)
+
+    def _learned(self, b: str, spec: str) -> None:
+        if self._detecting != b:
+            return
+        self.cfg.settings.triggers[b] = spec
+        self._stop_detect()
         self.changed()
 
     def _settings_changed(self, *_):
@@ -994,29 +1082,3 @@ class MainWindow(QMainWindow):
     def on_profile_activated(self) -> None:
         self.plist.viewport().update()
         self.refresh_status()
-
-
-class _TriggerRecorder(QPushButton):
-    """Click, then press the key combo a mouse button sends."""
-
-    def __init__(self, target: QLineEdit):
-        super().__init__("Record")
-        self.target = target
-        self.setCheckable(True)
-        self.toggled.connect(lambda on: self.setText("Press…" if on else "Record"))
-
-    def keyPressEvent(self, e):
-        if not self.isChecked():
-            return super().keyPressEvent(e)
-        s = shortcut_to_keys(e.key(), e.modifiers())
-        if not s:
-            return
-        parts = [x.lower() for x in s.replace("}", "{").split("{") if x]
-        self.target.setText("key:" + "+".join(p.replace("lwin", "win") for p in parts))
-        self.target.editingFinished.emit()
-        self.setChecked(False)
-
-    def focusOutEvent(self, e):
-        self.setChecked(False)
-        super().focusOutEvent(e)
-

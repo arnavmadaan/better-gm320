@@ -7,11 +7,14 @@ actual work to the engine's worker thread.
 from __future__ import annotations
 
 import ctypes
+import logging
 import threading
 from ctypes import wintypes as wt
 from typing import Callable
 
 from . import MAGIC
+
+log = logging.getLogger(__name__)
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -138,6 +141,8 @@ class HookThread(threading.Thread):
         hm = user32.SetWindowsHookExW(WH_MOUSE_LL, self._mproc, hmod, 0)
         he = user32.SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
                                     None, self._wproc, 0, 0, 0)
+        log.info("hooks installed: keyboard=%s mouse=%s focus=%s (last error %s)",
+                 bool(hk), bool(hm), bool(he), ctypes.get_last_error())
         self._ready.set()
         msg = wt.MSG()
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
@@ -161,7 +166,7 @@ class HookThread(threading.Thread):
                     if self.on_key(k.vkCode, down):
                         return 1
                 except Exception:  # noqa: BLE001 - a crash here would freeze input
-                    pass
+                    log.exception("keyboard hook")
         return user32.CallNextHookEx(None, code, wparam, lparam)
 
     def _ms(self, code, wparam, lparam):
@@ -182,7 +187,7 @@ class HookThread(threading.Thread):
                         if self.on_wheel(delta):
                             return 1
                 except Exception:  # noqa: BLE001
-                    pass
+                    log.exception("mouse hook")
         return user32.CallNextHookEx(None, code, wparam, lparam)
 
     def _fg(self, _hook, _event, hwnd, _obj, _child, _thread, _time):

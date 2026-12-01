@@ -140,3 +140,22 @@ def test_xmouse_tags():
     assert keyparse.parse("{VOL+}{LMB}") == [("down", 0xAF), ("up", 0xAF), ("mdown", "left"), ("mup", "left")]
     down, up = keyparse.split_hold(keyparse.parse("{RMB}"))
     assert down == [("mdown", "right")] and up == [("mup", "right")]
+
+
+def test_learn_trigger_key_and_mouse():
+    eng, out, _ = make([Profile()])
+    got = []
+    eng.learn_cb = got.append
+    assert eng.handle_key(0xA2, True) is False          # ctrl passes through
+    assert eng.handle_key(0x43, True) is True           # C captured
+    assert eng.handle_key(0x43, False) is True
+    assert got == ["key:ctrl+c"] and eng.learn_cb is None
+    assert "keyboard can send Ctrl + C" in keyparse.trigger_conflict(got[0])
+    eng.learn_cb = got.append
+    assert eng.handle_mouse("left", True) is False      # UI clicks still work
+    assert eng.handle_mouse("x2", True) is True
+    assert eng.handle_mouse("x2", False) is True
+    assert got[-1] == "mouse:x2" and keyparse.trigger_conflict("mouse:x2") == ""
+    assert keyparse.trigger_conflict("key:f13") == ""
+    assert keyparse.trigger_conflict("key:ctrl+alt+shift+f9") == ""
+    assert keyparse.parse_trigger(keyparse.trigger_spec_for_key(0x2C, set())) == ("key", frozenset(), 0x2C)
