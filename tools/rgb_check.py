@@ -1,6 +1,6 @@
 """Step through the GM320 lighting effects one at a time.
 
-    python tools\\rgb_test.py
+    python tools\\rgb_check.py
 
 Press Enter to send each step, then note whether the lights changed. Only
 sends lighting packets documented for this chip (report 0x07 on FF01).

@@ -44,7 +44,7 @@ python -m better_gm320
 
 Build the exe yourself with `./build.ps1` (output goes to `dist\BetterGM320.exe`).
 
-Check that the lighting works with `python tools\rgb_test.py`.
+Check that the lighting works with `python tools\rgb_check.py`.
 
 ## Design
 
