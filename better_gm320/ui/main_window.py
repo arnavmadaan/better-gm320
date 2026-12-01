@@ -185,6 +185,8 @@ class Swatch(QPushButton):
 # ================================================================== window
 def describe_trigger(spec: str) -> str:
     kind, _, value = spec.partition(":")
+    if kind == "vendor":
+        return "DPI button" if value == "f8" else f"Mouse signal {value.upper()}"
     if kind == "mouse":
         return {"x1": "Back button", "x2": "Forward button", "left": "Left click",
                 "right": "Right click", "middle": "Middle click"}.get(value, value)

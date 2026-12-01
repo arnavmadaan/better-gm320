@@ -64,11 +64,14 @@ class Engine:
     def reload(self) -> None:
         """Rebuild trigger lookup tables after settings change."""
         self._mouse_map: dict[str, str] = {}
+        self._vendor_map: dict[str, str] = {}
         self._key_map: dict[int, list[tuple[frozenset[int], str]]] = {}
         for button, spec in self.cfg.settings.triggers.items():
             kind, mods, value = keyparse.parse_trigger(spec)
             if kind == "mouse":
                 self._mouse_map[value] = button
+            elif kind == "vendor":
+                self._vendor_map[value] = button
             elif value:
                 self._key_map.setdefault(value, []).append((mods, button))
         # Most specific combo first.
@@ -121,6 +124,31 @@ class Engine:
         if button is None:
             return False
         return self._button(button, down)
+
+    def handle_vendor(self, code: int, value: int) -> None:
+        """A private button message from the mouse's FF00 channel: 06 <code> <value>.
+
+        Bit 7 of value set = release. DPI events (0xF8) only come as a pair per
+        press, so they're treated as a tap."""
+        down = not value & 0x80
+        spec = keyparse.vendor_spec(code, value)[len("vendor:"):]
+        if self.learn_cb is not None:
+            if down:
+                cb, self.learn_cb = self.learn_cb, None
+                cb("vendor:" + spec)
+            return
+        button = self._vendor_map.get(spec)
+        if button is None and code != keyparse.DPI_EVENT:
+            return
+        if code == keyparse.DPI_EVENT:
+            button = self._vendor_map.get(f"{code:02x}")
+            if button is None:
+                return
+            if down:   # one tap per press
+                self._button(button, True)
+                self._button(button, False)
+            return
+        self._button(button, down)
 
     def handle_key(self, vk: int, down: bool) -> bool:
         g = GENERIC_MODS.get(vk)

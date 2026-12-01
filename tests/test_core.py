@@ -159,3 +159,25 @@ def test_learn_trigger_key_and_mouse():
     assert keyparse.trigger_conflict("key:f13") == ""
     assert keyparse.trigger_conflict("key:ctrl+alt+shift+f9") == ""
     assert keyparse.parse_trigger(keyparse.trigger_spec_for_key(0x2C, set())) == ("key", frozenset(), 0x2C)
+
+
+def test_vendor_messages():
+    p = Profile(layers=[Layer(buttons={"5": Action(type="media", media="MUTE"),
+                                       "4": Action(type="keys", keys="a")})])
+    eng, out, events = make([p])
+    eng.cfg.settings.triggers.update({"5": "vendor:f6:04", "4": "vendor:f8"})
+    eng.reload()
+    eng.handle_vendor(0xF6, 0x04)          # press
+    eng.handle_vendor(0xF6, 0x84)          # release
+    assert out.log == [("key_down", 0xAD), ("key_up", 0xAD)]
+    assert events[:2] == [("5", True), ("5", False)]
+    out.log.clear()
+    eng.handle_vendor(0xF8, 0x02)          # DPI press with stage 2
+    eng.handle_vendor(0xF8, 0x83)          # its pair: no second tap
+    eng.handle_vendor(0xF8, 0x03)          # next press, stage 3: same trigger
+    assert [e for e in out.log if e[0] == "key_down"] == [("key_down", 0x41)] * 2
+    got = []
+    eng.learn_cb = got.append
+    eng.handle_vendor(0xF6, 0x04)
+    assert got == ["vendor:f6:04"]
+    assert keyparse.trigger_conflict("vendor:f6:04") == ""

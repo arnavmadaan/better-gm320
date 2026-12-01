@@ -203,6 +203,11 @@ def main(argv: list[str] | None = None) -> int:
         poll = QTimer(app, interval=750, timeout=lambda: engine.set_focus(*foreground()))
         poll.start()
 
+    # private button messages from the mouse (buttons bound to F13 / DPI etc. in the official app)
+    from .device import EventListener
+    events = EventListener(engine.handle_vendor)
+    events.start()
+
     # re-check the mouse connection, re-apply lighting after a replug
     last = {"connected": device.connected}
 
@@ -224,6 +229,7 @@ def main(argv: list[str] | None = None) -> int:
         app.processEvents()
         if hooks:
             hooks.stop()
+        events.stop()
         lock.unlock()
         print("selftest ok")
         return 0
@@ -234,6 +240,7 @@ def main(argv: list[str] | None = None) -> int:
     code = app.exec()
     if hooks:
         hooks.stop()
+    events.stop()
     device.close()
     lock.unlock()
     return code

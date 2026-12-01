@@ -149,6 +149,8 @@ def parse_trigger(spec: str) -> tuple[str, frozenset[int], int | str]:
     kind, _, rest = spec.partition(":")
     if kind == "mouse":
         return "mouse", frozenset(), rest.strip().lower()
+    if kind == "vendor":                       # private message on the mouse's FF00 channel
+        return "vendor", frozenset(), rest.strip().lower()
     parts = [p.strip().upper() for p in rest.split("+") if p.strip()]
     mods = frozenset(_mod_group(p) for p in parts[:-1])
     last = parts[-1] if parts else ""
@@ -177,6 +179,8 @@ SAFE_TRIGGER_KEYS = {0x7C + i for i in range(12)}  # F13-F24: no keyboard has th
 def trigger_conflict(spec: str) -> str:
     """Explain why a trigger would clash with normal keyboard/mouse use ('' if it's fine)."""
     kind, mods, value = parse_trigger(spec)
+    if kind == "vendor":
+        return ""
     if kind == "mouse":
         if value in ("left", "right", "middle"):
             return f"This is a normal {value} click, so it can't be told apart from buttons 1–3."
@@ -207,3 +211,13 @@ def describe_vk(vk: int) -> str:
     if 0x41 <= vk <= 0x5A or 0x30 <= vk <= 0x39:
         return chr(vk)
     return f"VK{vk:02X}"
+
+
+DPI_EVENT = 0xF8   # the mouse reports its own DPI-cycle presses with this code
+
+
+def vendor_spec(code: int, value: int) -> str:
+    """'vendor:f6:04'. DPI events carry a changing stage number, so only the code counts."""
+    if code == DPI_EVENT:
+        return f"vendor:{code:02x}"
+    return f"vendor:{code:02x}:{value & 0x7F:02x}"

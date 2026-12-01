@@ -176,3 +176,51 @@ class GM320:
 
     def cycle_dpi(self) -> None:
         log.info("DPI control not implemented yet (needs protocol capture)")
+
+
+EVENT_USAGE_PAGE = 0xFF00
+EVENT_REPORT_ID = 0x06
+
+
+class EventListener(threading.Thread):
+    """Reads the mouse's private button messages (FF00 input report 0x06: 06 <code> <value>).
+
+    Buttons bound in the official app to "advanced" functions (e.g. F13 or the DPI cycle)
+    arrive here instead of as keystrokes. Reconnects after an unplug."""
+
+    def __init__(self, on_event):
+        super().__init__(daemon=True, name="gm320-events")
+        self.on_event = on_event
+        self._stop = threading.Event()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def run(self) -> None:
+        if hid is None:
+            return
+        while not self._stop.is_set():
+            info = next((d for d in hid.enumerate(VID, PID)
+                         if d.get("usage_page") == EVENT_USAGE_PAGE), None)
+            if info is None:
+                self._stop.wait(2)
+                continue
+            dev = hid.device()
+            try:
+                dev.open_path(info["path"])
+                log.info("listening for button messages on FF00")
+                while not self._stop.is_set():
+                    data = dev.read(64, 250)
+                    if data and len(data) >= 3 and data[0] == EVENT_REPORT_ID:
+                        try:
+                            self.on_event(data[1], data[2])
+                        except Exception:  # noqa: BLE001
+                            log.exception("button message handler")
+            except (OSError, ValueError) as e:
+                log.info("button message channel closed: %s", e)
+            finally:
+                try:
+                    dev.close()
+                except Exception:  # noqa: BLE001
+                    pass
+            self._stop.wait(1)
