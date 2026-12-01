@@ -126,7 +126,15 @@ class GM320:
                     return False
                 try:
                     for p in packets:
-                        self._dev.send_feature_report(p)
+                        # cython-hidapi returns -1 on failure instead of raising
+                        n = self._dev.send_feature_report(p)
+                        if n is None or n < 0:
+                            err = ""
+                            try:
+                                err = self._dev.error() or ""
+                            except Exception:  # noqa: BLE001
+                                pass
+                            raise OSError(f"feature report rejected ({n}) {err}".strip())
                     self.last_error = ""
                     return True
                 except (OSError, ValueError) as e:
