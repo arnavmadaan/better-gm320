@@ -9,6 +9,11 @@ All packets are 8-byte HID feature reports, report ID 0x07, sent to the
 interface 1 collection with usage page 0xFF01, usage 0x01. Lighting changes
 are live and not written to the mouse's flash memory.
 
+Verified on a GM320 (30FA:1440), Dec 2026: static colour, brightness,
+breathing (0x08 and 0x09 both work), spectrum, rainbow wave, fill, loop,
+multicolour breathing and off. Feature reports must go to the FF01
+collection (7 data bytes + report ID); FF00 is input-only.
+
     Set mode:   07 13 FF [mode<<4 | speed] [dir<<4 | 0xB] [0xF - brightness] [mode & 0xF0] 00
     Set colour: 07 14 [slot<<4 | G] [R<<4 | B] 00 00 00 00
                 (4-bit inverted channels: 0x0 = full, 0xF = off; sent for slots 0,2,..,10)
@@ -36,7 +41,7 @@ BRIGHTNESS_MAX = 7   # 0..7
 # Our lighting mode names -> firmware mode values.
 MODES: dict[str, int] = {
     "static": 0x0A,      # "direct" mode + a colour
-    "breathing": 0x08,   # some Ant Esports firmwares use 0x09 instead (see tools/rgb_test.py)
+    "breathing": 0x08,   # 0x09 also works on the GM320
     "spectrum": 0x06,
     "rainbow": 0x07,
     "fill": 0x03,

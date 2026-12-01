@@ -10,7 +10,7 @@ The official app has 4 profiles and never switches them for you. X-Mouse Button 
 
 - **Unlimited profiles that switch automatically** with the app in focus, matched by `.exe` or by window title
 - **All 8 buttons plus the wheel remappable**, on an accurate drawing of the GM320 with the official app's numbering. Every button has a labelled callout showing what it does. Click a button or its label, or press it on the mouse and watch it light up.
-- **Per-app RGB lighting** (static, breathing, spectrum, rainbow wave, fill, loop, off). It's applied live and never written to the mouse's memory.
+- **Per-app RGB lighting** (static, breathing, spectrum, rainbow wave, fill, loop, multicolour breathing, off) with brightness and speed. Every effect has been verified on a real GM320. It's applied live and never written to the mouse's memory.
 - **X-Mouse-style simulated keys**: the same `{CTRL}{SHIFT}r` syntax and a `{ }` menu for every key (modifiers, F1–F24, numpad, media, browser, mouse-button tags, waits). Keys can fire on press, on release, while held, or on repeat. Also: typed text, media keys, mouse buttons, scrolling, launching programs/files/URLs, layers (switch, cycle, hold), disable, and pause remapping
 - **Layers** per profile, scroll speed and invert per profile
 - **Import from X-Mouse Button Control** (`XMBCSettings.xml`): profiles, layers, simulated keys and scroll settings come across. Anything that can't be converted is listed. JSON import/export too.
