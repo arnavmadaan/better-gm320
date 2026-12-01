@@ -35,11 +35,25 @@ LEFT_SEAM = [(600, 975), (850, 965), (905, 940), (1236, 925)]
 RIGHT_SEAM = [(1400, 925), (1735, 905), (1900, 860)]
 NOTCH_X = (1236, 1400)
 CABLE_CLIP = (980, 320, 1200)  # x0, y_max, x1: cable band to cut away
-SHELL_TOP = ((900, 439), (1236, 302))  # left shell's top edge, endpoints  # gap between the two main buttons / wheel well
+SHELL_TOP = ((900, 439), (1236, 302))  # left shell's top edge, endpoints
+SHADOW_BAND_Y = 1950  # rows below this sit on the floor shadow
+SMOOTH_SIGMA = 7.0  # px of contour smoothing (straightens the pixel staircase)  # gap between the two main buttons / wheel well
 
 
-def simplify(contour: np.ndarray, eps: float) -> list[list[float]]:
-    c = cv2.approxPolyDP(contour, eps, True)[:, 0, :]
+def simplify(contour: np.ndarray, eps: float, sigma: float = SMOOTH_SIGMA) -> list[list[float]]:
+    """Smooth the pixel staircase along the contour, then drop redundant points.
+
+    Gaussian smoothing over arc length straightens jagged edges without moving
+    them; the polygon fit afterwards keeps curves round and lines straight."""
+    pts = contour[:, 0, :].astype(np.float32) if contour.ndim == 3 else contour.astype(np.float32)
+    n = len(pts)
+    if n > 8 and sigma > 0:
+        r = int(3 * sigma)
+        k = np.exp(-0.5 * (np.arange(-r, r + 1) / sigma) ** 2)
+        k /= k.sum()
+        pad = np.concatenate([pts[-r:], pts, pts[:r]])
+        pts = np.stack([np.convolve(pad[:, i], k, mode="valid") for i in (0, 1)], axis=1)
+    c = cv2.approxPolyDP(np.ascontiguousarray(pts, np.float32).reshape(-1, 1, 2), eps, True)[:, 0, :]
     return c.astype(float).tolist()
 
 
@@ -55,9 +69,13 @@ def main(path: str) -> None:
     hsv = cv2.cvtColor(im, cv2.COLOR_BGR2HSV)
     gray = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY)
     sat = (hsv[..., 1] > 110) & (hsv[..., 2] > 110)
+    led = (hsv[..., 1] > 185) & (hsv[..., 2] > 140)   # lit strips, not the pastel floor glow
 
     # --- body silhouette (dark plastic + lit strips), cable and floor glow removed
-    body = ((gray < 110) | sat).astype(np.uint8) * 255
+    plastic = gray < 110
+    # Under the rear of the mouse the floor shadow is dark purple: keep only neutral plastic there.
+    plastic[SHADOW_BAND_Y:] &= (hsv[SHADOW_BAND_Y:, :, 1] < 90) & (gray[SHADOW_BAND_Y:] < 72)
+    body = (plastic | led).astype(np.uint8) * 255
     body[:CABLE_CLIP[1], CABLE_CLIP[0]:CABLE_CLIP[2]] = 0   # cable above the shells
     # cut along the left shell's top edge so no stub of the cable survives
     yy0, xx0 = np.mgrid[0:body.shape[0], 0:body.shape[1]]
@@ -88,10 +106,10 @@ def main(path: str) -> None:
     def region(mask) -> list[list[float]]:
         m = (mask & (filled > 0)).astype(np.uint8) * 255
         m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
-        return norm(simplify(largest(m), 2.5))
+        return norm(simplify(largest(m), 1.2))
 
     shapes: dict[str, list] = {}
-    shapes["body"] = norm(simplify(body_c, 2.0))
+    shapes["body"] = norm(simplify(body_c, 1.2, 9.0))
     shapes["1"] = region(below(LEFT_SEAM) & (xx < NOTCH_X[0]) & (xx > 860))
     shapes["2"] = region(below(RIGHT_SEAM) & (xx > NOTCH_X[1]))
 
@@ -102,7 +120,7 @@ def main(path: str) -> None:
     wm[wy0:wy1, wx0:wx1] = 255
     wheel = (red | (gray < 90)) & (wm > 0)
     wheel = cv2.morphologyEx(wheel.astype(np.uint8) * 255, cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8))
-    shapes["3"] = norm(simplify(largest(wheel), 2.0))
+    shapes["3"] = norm(simplify(largest(wheel), 1.2))
     # wheel grooves: dark ribs inside the tyre
     ribs = []
     for y in range(wy0 + 70, wy1 - 90, 46):
@@ -133,7 +151,7 @@ def main(path: str) -> None:
         if st[i, cv2.CC_STAT_AREA] < 4000:
             continue
         c = largest(((lab == i) * 255).astype(np.uint8))
-        strips.append(norm(simplify(c, 1.5)))
+        strips.append(norm(simplify(c, 1.0, 8.0)))
     shapes["strips"] = strips
 
     # badge anchor points (where the numbered markers sit)
@@ -142,6 +160,7 @@ def main(path: str) -> None:
         return [round(float(a[:, 0].mean()), 1), round(float(a[:, 1].mean()), 1)]
     shapes["anchors"] = {k: centre(shapes[k]) for k in ("1", "2", "3", "4", "5", "6", "7", "8")}
     shapes["size"] = [round(w * s, 1), 1000.0]
+    shapes["source"] = {"x0": int(x0), "y0": int(y0), "scale": s}
     OUT.write_text(json.dumps(shapes, separators=(",", ":")))
     print("wrote", OUT, "strips:", len(strips))
 

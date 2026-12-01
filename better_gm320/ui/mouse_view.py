@@ -23,7 +23,7 @@ LEFT_COL = ["1", "6", "7", "8"]
 RIGHT_COL = ["3", "2", "4", "5"]
 NAMES = {"1": "Left click", "2": "Right click", "3": "Wheel click", "4": "Top front",
          "5": "Top rear", "6": "Side front", "7": "Side forward", "8": "Side back"}
-LABEL_W, LABEL_H, GAP_Y = 168, 46, 14
+LABEL_W, LABEL_H, GAP_Y = 172, 48, 12
 LABEL_GAP = 44  # mouse edge -> label
 RAINBOW_LEDS = ("#ff3b30", "#ff9500", "#ffd60a", "#34c759", "#32d2ff", "#5856ff", "#d63bff", "#ff2d78")
 
@@ -75,9 +75,9 @@ class MouseView(QWidget):
         self.light_color = QColor(t.ACCENT)
         self._label_rects: dict[str, QRectF] = {}
         self._timer = QTimer(self, interval=33, timeout=self._tick)
-        self.f_title = t.font(t.FONT_BODY, 10, QFont.Medium)
-        self.f_sub = t.font(t.FONT_BODY, 8.5)
-        self.f_num = t.font(t.FONT_DISPLAY, 9.5, QFont.DemiBold)
+        self.f_title = t.font(t.FONT_BODY, 10.5, QFont.DemiBold)
+        self.f_sub = t.font(t.FONT_BODY, 8.5, QFont.Medium)
+        self.f_num = t.font(t.FONT_DISPLAY, 10, QFont.Bold)
 
     # ---------- public ----------
     def set_summaries(self, summaries: dict[str, tuple[str, bool]]) -> None:
@@ -229,13 +229,15 @@ class MouseView(QWidget):
 
         for b in BUTTON_IDS:
             path = self.regions[b]
-            base = QColor(t.MOUSE_SHELL if b in ("1", "2") else "#09090b")
-            edge, width = QColor(t.MOUSE_EDGE), 1.2
+            main = b in ("1", "2")
+            # Main buttons blend into the shell: no seam line unless hovered/selected.
+            base = QColor(t.MOUSE_BODY if main else "#09090b")
+            edge, width = (Qt.NoPen if main else QColor(t.MOUSE_EDGE)), 1.2
             if b == self.hovered:
                 edge = QColor(t.TEXT_3)
             if b == self.selected:
                 base, edge, width = QColor(t.ACCENT_TINT), QColor(t.ACCENT), 1.8
-            p.setPen(QPen(edge, width * hair))
+            p.setPen(QPen(edge, width * hair) if edge != Qt.NoPen else Qt.NoPen)
             p.setBrush(base)
             p.drawPath(path)
             glow = 1.0 if b in self.pressed else self.flash.get(b, 0) / 10
@@ -261,56 +263,69 @@ class MouseView(QWidget):
         # ---- leader lines + labels, in pixels ----
         mouse_l, mouse_r = ox, ox + self.mw * s
         fm = QFontMetrics(self.f_title)
+        snap = lambda v: math.floor(v) + 0.5          # crisp 1px lines on the pixel grid
+        p.setRenderHint(QPainter.Antialiasing, True)
         for b, r in self._label_rects.items():
             active = b == self.selected
             hot = b == self.hovered or b in self.pressed or b in self.flash
             a = self._map(self.anchors[b])
             left = r.center().x() < a.x()
-            edge_x = r.right() if left else r.left()
-            elbow_x = (mouse_l - 16) if left else (mouse_r + 16)
-            cy = r.center().y()
+            ax, ay = snap(a.x()), snap(a.y())
+            cy = snap(r.center().y())
+            # Slide the start point within its button so the line can run dead straight.
+            if abs(cy - ay) > 0.5 and self.regions[b].contains(self._logical(QPointF(ax, cy))):
+                ay = cy
+            edge_x = snap(r.right()) if left else snap(r.left())
+            elbow_x = snap(mouse_l - 14) if left else snap(mouse_r + 14)
+            # Route: straight out of the button, one 45-degree turn if the label
+            # sits higher or lower, then straight into the label.
+            dy = abs(cy - ay)
+            turn_x = elbow_x + dy if left else elbow_x - dy
+            if (left and turn_x > ax) or (not left and turn_x < ax):
+                turn_x = ax
             col = QColor(t.ACCENT if active else (t.TEXT_3 if hot else t.LINE_STRONG))
-            p.setPen(QPen(col, 1))
-            p.setBrush(Qt.NoBrush)
-            path = QPainterPath(a)
-            path.lineTo(elbow_x, cy)
+            path = QPainterPath(QPointF(ax, ay))
+            if dy >= 1:
+                path.lineTo(turn_x, ay)
+                path.lineTo(elbow_x, cy)
             path.lineTo(edge_x, cy)
+            p.setPen(QPen(col, 1, Qt.SolidLine, Qt.FlatCap, Qt.MiterJoin))
+            p.setBrush(Qt.NoBrush)
             p.drawPath(path)
             p.setPen(Qt.NoPen)
             p.setBrush(col)
-            p.drawEllipse(a, 2.6, 2.6)
+            p.drawEllipse(QPointF(ax, ay), 2.5, 2.5)
 
-            shape = chamfer_rect(r, t.CHAMFER)
+            rr = QRectF(round(r.left()) + 0.5, round(r.top()) + 0.5, round(r.width()), round(r.height()))
+            shape = chamfer_rect(rr, t.CHAMFER)
             if active:
                 p.fillPath(shape, QColor(t.ACCENT_TINT))
                 p.strokePath(shape, QPen(QColor(t.ACCENT_LINE), 1))
             elif hot:
                 p.fillPath(shape, QColor(t.SURFACE_2))
 
-            badge_c = QPointF(r.right() - 22, cy) if left else QPointF(r.left() + 22, cy)
+            badge_c = QPointF(rr.right() - 22, cy) if left else QPointF(rr.left() + 22, cy)
             if active:
                 p.setBrush(QColor(t.ACCENT))
                 p.setPen(Qt.NoPen)
             else:
-                p.setBrush(Qt.NoBrush)
-                p.setPen(QPen(QColor(t.ACCENT if b in self.pressed else t.LINE_STRONG), 1.2))
+                p.setBrush(QColor(t.BG))
+                p.setPen(QPen(QColor(t.ACCENT if b in self.pressed else t.TEXT_3), 1.3))
             p.drawPolygon(hexagon(badge_c, 12.5))
             p.setFont(self.f_num)
-            p.setPen(QColor(t.BG if active else (t.ACCENT if b in self.pressed else t.TEXT_2)))
+            p.setPen(QColor(t.BG if active else (t.ACCENT if b in self.pressed else t.TEXT)))
             p.drawText(QRectF(badge_c.x() - 12, badge_c.y() - 12, 24, 24), Qt.AlignCenter, b)
 
             summary, bound = self.summaries.get(b, ("Default", False))
+            text_w = rr.width() - 50
             if left:
-                tx = QRectF(r.left() + 8, r.top() + 5, r.width() - 52, r.height() - 10)
-                align = Qt.AlignRight
+                tx, align = rr.right() - 42 - text_w, Qt.AlignRight
             else:
-                tx = QRectF(r.left() + 44, r.top() + 5, r.width() - 52, r.height() - 10)
-                align = Qt.AlignLeft
+                tx, align = rr.left() + 42, Qt.AlignLeft
             p.setFont(self.f_title)
-            p.setPen(QColor(t.TEXT if bound else t.TEXT_3))
-            p.drawText(QRectF(tx.left(), tx.top(), tx.width(), tx.height() / 2 + 2),
-                       align | Qt.AlignVCenter, fm.elidedText(summary, Qt.ElideRight, int(tx.width())))
+            p.setPen(QColor(t.TEXT if bound else t.TEXT_2))
+            p.drawText(QRectF(tx, cy - 19, text_w, 20), align | Qt.AlignVCenter,
+                       fm.elidedText(summary, Qt.ElideRight, int(text_w)))
             p.setFont(self.f_sub)
             p.setPen(QColor(t.TEXT_3))
-            p.drawText(QRectF(tx.left(), tx.center().y(), tx.width(), tx.height() / 2),
-                       align | Qt.AlignVCenter, NAMES[b])
+            p.drawText(QRectF(tx, cy + 1, text_w, 16), align | Qt.AlignVCenter, NAMES[b])

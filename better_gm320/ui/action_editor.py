@@ -28,9 +28,9 @@ ACTION_ORDER = [
     ("toggle_remap", "Pause / resume Better GM320"),
 ]
 KEY_MODES = [
-    ("press", "As the button is pressed"),
-    ("release", "As the button is released"),
-    ("during", "While held (press on down, release on up)"),
+    ("press", "On press"),
+    ("release", "On release"),
+    ("during", "While held"),
     ("repeat", "Repeat while held"),
 ]
 
@@ -211,6 +211,8 @@ class ActionEditor(QWidget):
         self.keys = QLineEdit()
         self.keys.setObjectName("keys")
         self.keys.setPlaceholderText("{CTRL}{SHIFT}r")
+        self.keys.setToolTip("Type keys, use { } for special keys, or press Record.\n"
+                             "{CTRL}c is Ctrl+C. Plain text is typed as-is.")
         self.keys.textChanged.connect(self._keys_preview)
         self.keys.editingFinished.connect(self._emit)
         tags = QPushButton("{ }")
@@ -229,6 +231,7 @@ class ActionEditor(QWidget):
         for k, v in KEY_MODES:
             self.mode.addItem(v, k)
         self.mode.currentIndexChanged.connect(self._mode_changed)
+        self.mode.setToolTip("While held: keys go down with the button and up when you let go.")
         f.addRow(_label("Send"), self.mode)
         self.interval = QSpinBox()
         self.interval.setRange(10, 5000)
@@ -236,11 +239,6 @@ class ActionEditor(QWidget):
         self.interval.valueChanged.connect(self._emit)
         self.interval_label = _label("Repeat every")
         f.addRow(self.interval_label, self.interval)
-        hint = QLabel("Type keys as text, use { } for special keys, or press Record. "
-                      "{CTRL}c is Ctrl+C. Plain text is typed as-is.")
-        hint.setObjectName("muted")
-        hint.setWordWrap(True)
-        f.addRow(hint)
         self._page("keys", w)
 
         # --- text ---

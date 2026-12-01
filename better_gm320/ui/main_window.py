@@ -302,7 +302,9 @@ class MainWindow(QMainWindow):
         self.mtype = QComboBox()
         self.mtype.addItem("App", "process")
         self.mtype.addItem("Window title", "title")
-        self.mtype.setFixedWidth(128)
+        self.mtype.setObjectName("bare")
+        self.mtype.setFixedWidth(96)
+        self.mtype.setToolTip("Match this profile by app or by window title")
         self.mtype.currentIndexChanged.connect(self._header_changed)
         self.match = QLineEdit()
         self.match.setObjectName("match")
@@ -334,7 +336,7 @@ class MainWindow(QMainWindow):
             self.tabs[key] = b
             tabs.addWidget(b)
         tabs.addStretch(1)
-        self.identify_btn = QPushButton("Identify a button")
+        self.identify_btn = QPushButton("Identify")
         self.identify_btn.setObjectName("ghost")
         self.identify_btn.setCheckable(True)
         self.identify_btn.setToolTip("Press any button on the mouse to select it")
@@ -366,8 +368,7 @@ class MainWindow(QMainWindow):
         # buttons: empty state + editor
         self.pg_hint, lay = _panel()
         lay.addWidget(label("Pick a button", "h2"))
-        hint = label("Click a button on the mouse or its label. Or turn on "
-                     "“Identify a button” and press it on the mouse itself.")
+        hint = label("Click a button or its label. Or press Identify, then the button on your mouse.", "muted")
         hint.setWordWrap(True)
         lay.addWidget(hint)
         lay.addStretch(1)
@@ -387,7 +388,7 @@ class MainWindow(QMainWindow):
     def _build_lighting(self) -> QWidget:
         self.pg_light, lay = _panel()
         lay.addWidget(label("Lighting", "h2"))
-        sub = label("Switches with this profile. Sent live, never saved to the mouse.")
+        sub = label("Changes automatically with the profile.", "muted")
         sub.setWordWrap(True)
         lay.addWidget(sub)
         self.light_notice = label("", "notice")
@@ -428,7 +429,7 @@ class MainWindow(QMainWindow):
         self.lbright, self.lbright_v = self._slider(lay, "Brightness", 0, 100, "%")
         self.lspeed, self.lspeed_v = self._slider(lay, "Speed", 0, 5, "")
         lay.addSpacing(t.SPACE_SM)
-        apply_now = QPushButton("Send to mouse again")
+        apply_now = QPushButton("Resend to mouse")
         apply_now.clicked.connect(lambda: self.device.apply_profile(self.profile))
         lay.addWidget(apply_now, 0, Qt.AlignLeft)
         lay.addStretch(1)
@@ -436,7 +437,8 @@ class MainWindow(QMainWindow):
 
     def _slider(self, lay, text, lo, hi, unit):
         head = QHBoxLayout()
-        head.addWidget(label(text))
+        name = label(text)
+        head.addWidget(name)
         head.addStretch(1)
         val = label("", "value")
         val.setAlignment(Qt.AlignRight)
@@ -447,12 +449,13 @@ class MainWindow(QMainWindow):
         s.valueChanged.connect(lambda v: val.setText(f"{v}{unit}"))
         s.valueChanged.connect(self._light_changed)
         lay.addWidget(s)
+        self._effect_rows = getattr(self, "_effect_rows", []) + [name, val, s]
         return s, val
 
     def _build_scroll(self) -> QWidget:
         self.pg_scroll, lay = _panel()
         lay.addWidget(label("Scroll", "h2"))
-        sub = label("Per profile. Leave at default to keep your Windows setting.")
+        sub = label("For this profile only.", "muted")
         sub.setWordWrap(True)
         lay.addWidget(sub)
         lay.addSpacing(t.SPACE_SM)
@@ -492,11 +495,9 @@ class MainWindow(QMainWindow):
         self.pg_settings, lay = _panel()
         lay.addWidget(label("Settings", "h2"))
         lay.addSpacing(t.SPACE_SM)
-        lay.addWidget(label("One-time setup", "label"))
-        guide = QLabel("In the official Ant Esports app, bind <b>7</b> and <b>8</b> to "
-                       "<b>Forward</b> and <b>Backward</b>, and <b>4, 5, 6</b> to keys you never "
-                       "use (F13–F15 if offered, or a combo like Ctrl+Alt+Shift+F9). Apply, then "
-                       "close it for good. If you used other keys, record them here.")
+        lay.addWidget(label("Button setup", "label"))
+        guide = QLabel("What each extra button sends, as set once in the official app. "
+                       "7 and 8: Forward / Backward. 4–6: unused keys like F13.")
         guide.setWordWrap(True)
         guide.setObjectName("muted")
         lay.addWidget(guide)
@@ -514,9 +515,6 @@ class MainWindow(QMainWindow):
             grid.addWidget(rec, i, 2)
             self.trigger_edits[b] = e
         lay.addLayout(grid)
-        fmt = label("mouse:x1 = Back · mouse:x2 = Forward · key:f13 · key:ctrl+alt+shift+f9", "muted")
-        fmt.setWordWrap(True)
-        lay.addWidget(fmt)
         lay.addSpacing(t.SPACE_MD)
         lay.addWidget(hline())
         lay.addSpacing(t.SPACE_SM)
@@ -702,7 +700,7 @@ class MainWindow(QMainWindow):
             if item.widget():
                 item.widget().deleteLater()
         n = len(self.profile.layers)
-        for i in range(n):
+        for i in range(n if n > 1 else 0):
             b = QPushButton(self.profile.layers[i].name or f"L{i + 1}")
             b.setObjectName("pill")
             b.setCheckable(True)
@@ -713,7 +711,7 @@ class MainWindow(QMainWindow):
             b.customContextMenuRequested.connect(lambda pos, i=i, b=b: self._layer_menu(i).exec(
                 b.mapToGlobal(pos)))
             self.layer_box.addWidget(b)
-        add = QPushButton("+ layer")
+        add = QPushButton("+ Layer")
         add.setObjectName("pill")
         add.setToolTip("Add a layer: a second set of bindings you switch to from a button")
         add.clicked.connect(self._add_layer)
@@ -790,7 +788,7 @@ class MainWindow(QMainWindow):
 
     def _identify_toggled(self, on: bool) -> None:
         self.identify = on
-        self.identify_btn.setText("Press a mouse button…" if on else "Identify a button")
+        self.identify_btn.setText("Press a button on the mouse…" if on else "Identify")
 
     # ------------------------------------------------------------ tabs
     def show_tab(self, key: str) -> None:
@@ -850,6 +848,8 @@ class MainWindow(QMainWindow):
             s.setChecked(s.color.lower() == lt.color.lower())
         self.color_edit.setVisible(uses)
         self.pick_btn.setVisible(uses)
+        for w in getattr(self, "_effect_rows", []):
+            w.setVisible(lt.mode not in ("unchanged", "off"))
         self.color_edit.setText(lt.color.upper())
         self.mouse.set_lighting(lt.mode if lt.mode != "unchanged" else "rainbow", lt.color)
 
