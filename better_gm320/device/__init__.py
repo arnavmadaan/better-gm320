@@ -36,7 +36,7 @@ BRIGHTNESS_MAX = 7   # 0..7
 # Our lighting mode names -> firmware mode values.
 MODES: dict[str, int] = {
     "static": 0x0A,      # "direct" mode + a colour
-    "breathing": 0x08,
+    "breathing": 0x08,   # some Ant Esports firmwares use 0x09 instead (see tools/rgb_test.py)
     "spectrum": 0x06,
     "rainbow": 0x07,
     "fill": 0x03,
@@ -156,6 +156,8 @@ class GM320:
         if mode == "unchanged" or mode not in MODES:
             return True
         bright = round(BRIGHTNESS_MAX * max(0, min(100, brightness_pct)) / 100)
+        if mode in ("static", "off"):
+            speed = 0   # direct mode: the firmware ignores the command unless speed is 0 (verified on hardware)
         packets = [mode_packet(MODES[mode], speed, bright, direction)]
         if mode == "off":
             packets += color_packets((0, 0, 0))
