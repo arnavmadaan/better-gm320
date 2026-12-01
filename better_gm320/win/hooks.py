@@ -52,6 +52,7 @@ user32.GetWindowThreadProcessId.argtypes = (wt.HWND, ctypes.POINTER(wt.DWORD))
 user32.GetWindowTextLengthW.argtypes = (wt.HWND,)
 user32.GetWindowTextW.argtypes = (wt.HWND, wt.LPWSTR, ctypes.c_int)
 user32.IsWindowVisible.argtypes = (wt.HWND,)
+kernel32.GetModuleHandleW.argtypes = (wt.LPCWSTR,)
 kernel32.GetModuleHandleW.restype = wt.HMODULE
 kernel32.OpenProcess.argtypes = (wt.DWORD, wt.BOOL, wt.DWORD)
 kernel32.OpenProcess.restype = wt.HANDLE
@@ -129,6 +130,7 @@ class HookThread(threading.Thread):
         self.on_key, self.on_mouse, self.on_wheel, self.on_focus = on_key, on_mouse, on_wheel, on_focus
         self._tid = 0
         self._ready = threading.Event()
+        self.installed = False
 
     def run(self) -> None:
         self._tid = kernel32.GetCurrentThreadId()
@@ -138,7 +140,14 @@ class HookThread(threading.Thread):
         self._mproc = HOOKPROC(self._ms)
         self._wproc = WINEVENTPROC(self._fg)
         hk = user32.SetWindowsHookExW(WH_KEYBOARD_LL, self._kproc, hmod, 0)
+        if not hk:   # some setups reject the exe's handle for low-level hooks; NULL works there
+            log.warning("keyboard hook with module handle failed (%s), retrying", ctypes.get_last_error())
+            hk = user32.SetWindowsHookExW(WH_KEYBOARD_LL, self._kproc, None, 0)
         hm = user32.SetWindowsHookExW(WH_MOUSE_LL, self._mproc, hmod, 0)
+        if not hm:
+            log.warning("mouse hook with module handle failed (%s), retrying", ctypes.get_last_error())
+            hm = user32.SetWindowsHookExW(WH_MOUSE_LL, self._mproc, None, 0)
+        self.installed = bool(hk and hm)
         he = user32.SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
                                     None, self._wproc, 0, 0, 0)
         log.info("hooks installed: keyboard=%s mouse=%s focus=%s (last error %s)",
