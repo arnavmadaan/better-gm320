@@ -230,14 +230,17 @@ class MouseView(QWidget):
         for b in BUTTON_IDS:
             path = self.regions[b]
             main = b in ("1", "2")
-            # Main buttons blend into the shell: no seam line unless hovered/selected.
+            # Main buttons are part of the shell: never outlined (no seam line).
+            # Hover lightens them, selection tints them.
             base = QColor(t.MOUSE_BODY if main else "#09090b")
-            edge, width = (Qt.NoPen if main else QColor(t.MOUSE_EDGE)), 1.2
+            edge, width = QColor(t.MOUSE_EDGE), 1.2
             if b == self.hovered:
-                edge = QColor(t.TEXT_3)
+                base, edge = (QColor(t.SURFACE_3) if main else base), QColor(t.TEXT_3)
             if b == self.selected:
                 base, edge, width = QColor(t.ACCENT_TINT), QColor(t.ACCENT), 1.8
-            p.setPen(QPen(edge, width * hair) if edge != Qt.NoPen else Qt.NoPen)
+            if main:
+                edge = None
+            p.setPen(QPen(edge, width * hair) if edge is not None else Qt.NoPen)
             p.setBrush(base)
             p.drawPath(path)
             glow = 1.0 if b in self.pressed else self.flash.get(b, 0) / 10
