@@ -67,6 +67,8 @@ class Engine:
         self._vendor_map: dict[str, str] = {}
         self._key_map: dict[int, list[tuple[frozenset[int], str]]] = {}
         for button, spec in self.cfg.settings.triggers.items():
+            if not spec or spec.startswith("none"):
+                continue
             kind, mods, value = keyparse.parse_trigger(spec)
             if kind == "mouse":
                 self._mouse_map[value] = button

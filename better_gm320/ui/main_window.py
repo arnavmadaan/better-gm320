@@ -185,6 +185,8 @@ class Swatch(QPushButton):
 # ================================================================== window
 def describe_trigger(spec: str) -> str:
     kind, _, value = spec.partition(":")
+    if kind == "none" or not spec:
+        return "Not set"
     if kind == "vendor":
         return "DPI button" if value == "f8" else f"Mouse signal {value.upper()}"
     if kind == "mouse":
@@ -941,7 +943,11 @@ class MainWindow(QMainWindow):
     def _show_trigger(self, b: str) -> None:
         spec = self.cfg.settings.triggers.get(b, "")
         self.trigger_vals[b].setText(describe_trigger(spec))
-        msg = keyparse.trigger_conflict(spec) if spec else ""
+        msg = keyparse.trigger_conflict(spec) if spec and not spec.startswith("none") else ""
+        dupes = [o for o, v in self.cfg.settings.triggers.items()
+                 if o != b and v == spec and not spec.startswith("none")]
+        if dupes:
+            msg = f"Same signal as button {', '.join(dupes)}. Detect one of them again."
         self.trigger_warn[b].setText(msg)
         self.trigger_warn[b].setVisible(bool(msg))
 
@@ -950,10 +956,20 @@ class MainWindow(QMainWindow):
             self._stop_detect()
             return
         self._detecting = b
+        self._detect_hit = False
         self.detect_btns[b].setText("Cancel")
         self.trigger_vals[b].setText("Press it now…")
+        self.trigger_warn[b].hide()
         self.engine.learn_cb = lambda spec, b=b: self.learned.emit(b, spec)
-        QTimer.singleShot(15000, lambda: self._detecting == b and self._stop_detect())
+        QTimer.singleShot(10000, lambda: self._detect_timeout(b))
+
+    def _detect_timeout(self, b: str) -> None:
+        if self._detecting != b:
+            return
+        self._stop_detect()
+        self.trigger_warn[b].setText("Nothing detected. If this button acts as a left click, set it "
+                                     "to a key (e.g. F15) in the official app, then try again.")
+        self.trigger_warn[b].show()
 
     def _stop_detect(self) -> None:
         b, self._detecting = self._detecting, ""
@@ -965,8 +981,17 @@ class MainWindow(QMainWindow):
     def _learned(self, b: str, spec: str) -> None:
         if self._detecting != b:
             return
+        moved = [o for o, v in self.cfg.settings.triggers.items() if o != b and v == spec]
+        for o in moved:                       # one signal can only belong to one button
+            self.cfg.settings.triggers[o] = "none:"
         self.cfg.settings.triggers[b] = spec
+        self._detect_hit = True
         self._stop_detect()
+        for o in moved:
+            if o in self.trigger_vals:
+                self._show_trigger(o)
+        if moved:
+            self.flash_status(f"That signal was on button {', '.join(moved)}. It's now on button {b} only.")
         self.changed()
 
     def _settings_changed(self, *_):

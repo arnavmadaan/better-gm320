@@ -181,3 +181,15 @@ def test_vendor_messages():
     eng.handle_vendor(0xF6, 0x04)
     assert got == ["vendor:f6:04"]
     assert keyparse.trigger_conflict("vendor:f6:04") == ""
+
+
+def test_duplicate_triggers_repaired_on_load():
+    c = Config.from_dict({"profiles": [], "settings": {"triggers": {
+        "5": "vendor:f6:04", "6": "vendor:f6:04", "4": "vendor:f8"}}})
+    assert c.settings.triggers["5"] == "vendor:f6:04"
+    assert c.settings.triggers["6"] == "none:"
+    eng, out, events = make([Profile()])
+    eng.cfg.settings.triggers.update(c.settings.triggers)
+    eng.reload()
+    eng.handle_vendor(0xF6, 0x04)
+    assert events[0] == ("5", True)

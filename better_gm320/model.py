@@ -229,6 +229,15 @@ class Config:
         settings = Settings(**{k: v for k, v in s.items() if k in Settings.__dataclass_fields__})
         for k, v in DEFAULT_TRIGGERS.items():
             settings.triggers.setdefault(k, v)
+        # Repair duplicates saved by older versions: keep the first button, clear the rest.
+        seen: set[str] = set()
+        for k in sorted(settings.triggers):
+            v = settings.triggers[k]
+            if v.startswith("none"):
+                continue
+            if v in seen:
+                settings.triggers[k] = "none:"
+            seen.add(v)
         c = Config(profiles=[Profile.from_dict(p) for p in d.get("profiles", [])] or [Profile()],
                    settings=settings)
         c.default_profile  # make sure a default exists
